@@ -4,7 +4,7 @@ Rectangle {
     id: root
     width: 768
     height: 1024
-    color: "#0b0f14"
+    color: "transparent"
 
     // Properties pushed by view/shell.cpp
     property int safeX: 0
@@ -144,12 +144,14 @@ Rectangle {
     }
 
     // Main framed container positioned inside safe area
-    Item {
+    Rectangle {
         id: frame
         x: root.safeWidth > 0 ? root.safeX : 0
         y: root.safeHeight > 0 ? root.safeY : 0
         width: root.safeWidth > 0 ? root.safeWidth : root.width
         height: root.safeHeight > 0 ? root.safeHeight : root.height
+        color: "#0b0f14"
+        clip: true
 
         // Virtual 768x1024 layout scaled smoothly to fit tile or full screen
         Item {

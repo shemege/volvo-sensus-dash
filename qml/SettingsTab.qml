@@ -95,7 +95,7 @@ Item {
             Column {
                 x: 20; y: 18; spacing: 6
                 Text { text: "ABOUT SENSUS TELEMETRY"; color: "#66d4ff"; font.pixelSize: 14; font.letterSpacing: 1 }
-                Text { text: "Version 1.0.0  •  IHU 3.0 / 3.1 / 3.2"; color: "#eef4fa"; font.pixelSize: 18 }
+                Text { text: "Version 1.0.1  •  IHU 3.0 / 3.1 / 3.2"; color: "#eef4fa"; font.pixelSize: 18 }
                 Text { text: "Built for Volvo SPA Sensus Homebrew (SPAppstore)."; color: "#8ea2b6"; font.pixelSize: 15 }
                 Text { text: "Logs: \\HDD3\\homebrew\\logs\\SensusTelemetry\\view.log"; color: "#6f8498"; font.pixelSize: 14 }
             }

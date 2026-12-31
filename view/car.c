@@ -1,13 +1,7 @@
 /* car.c - Read-only Volvo Sensus vehicle signals via QtVictoriaIF.dll
  *
- * Uses:
- *  - QVICIFCarSignal::GetInfo()          -> light, night, tyre[4], unit[3], value[4]
- *  - QVICIFCarSignal::GetInfoExtension() -> part[10] (4 doors, boot, 4 windows, roof), climate[2], air, spare
- *  - QVICIFLocation (optional, crash-guarded with data\where-try) -> GPS lat/lon, satellites
- *  - COREDLL GetLocalTime/GetSystemTime  -> clock HH:MM
- *
- * All signals are strictly read-only. Raw bytes are exposed in diag_text so the
- * user can verify what their specific IHU firmware reports on the Diagnostics tab.
+ * Lazily loads QtVictoriaIF.dll on the first 1s timer tick (after Qt is up),
+ * matching Lysview's proven car-tested sequence.
  */
 #include "view.h"
 
@@ -42,9 +36,10 @@ char diag_text[260];
 static u8 now_parts[PARTS], normal_parts[PARTS];
 static int is_normal;
 static int demo_mode = 0;
+static int vic_begun = 0;
 static int car_dll_ok = 0;
 static int car_sig_ok = 0;
-static int gps_state = 0; /* 0=not tried, 1=active, -1=disabled/unavailable */
+static int gps_state = 0;
 
 static wchar_t normal_file[300];
 static wchar_t demo_file[300];
@@ -54,6 +49,7 @@ static void *(*cs_instance)(void);
 static void (*cs_init)(void *);
 static void *(*cs_get)(void *, car_info *);
 static void *(*cs_get_more)(void *, car_more *);
+static void (*fn_local_time)(void *);
 
 static HANDLE g_vic_lib;
 static u32 gps_since;
@@ -113,6 +109,18 @@ void car_init(void)
   u8 d = 0;
   if (load_bytes(demo_file, &d, 1)) demo_mode = (d != 0);
 
+  HANDLE core = LoadLibraryW(L"COREDLL.dll");
+  if (core) fn_local_time = (void (*)(void *))load_sym(core, "GetLocalTime");
+
+  fmt(gps_says, sizeof gps_says, "0 0 0 0 0");
+  fmt(clock_text, sizeof clock_text, "--:--");
+  fmt(diag_text, sizeof diag_text, "Waiting for first car poll...");
+}
+
+static void vic_ensure(void)
+{
+  if (vic_begun) return;
+  vic_begun = 1;
   g_vic_lib = LoadLibraryW(L"QtVictoriaIF.dll");
   if (g_vic_lib) {
     car_dll_ok = 1;
@@ -126,9 +134,6 @@ void car_init(void)
   } else {
     ihu_log(L"[car] QtVictoriaIF.dll not loaded (error %u)", GetLastError());
   }
-
-  fmt(gps_says, sizeof gps_says, "0 0 0 0 0");
-  fmt(clock_text, sizeof clock_text, "--:--");
 }
 
 void car_learn_shut(void)
@@ -136,9 +141,7 @@ void car_learn_shut(void)
   memcpy(normal_parts, now_parts, PARTS);
   is_normal = 1;
   save_bytes(normal_file, normal_parts, PARTS);
-  char hx[60];
-  ihu_log(L"[car] baseline saved: %s", (const wchar_t *)L"ok");
-  (void)hex_text(hx, sizeof hx, normal_parts, PARTS, PARTS);
+  ihu_log(L"[car] baseline saved");
 }
 
 void car_set_demo(int on)
@@ -155,7 +158,7 @@ static void update_clock(void)
 {
   SYSTEMTIME st;
   memset(&st, 0, sizeof st);
-  GetLocalTime(&st);
+  if (fn_local_time) fn_local_time(&st);
   if (st.wYear < 2000) GetSystemTime(&st);
   fmt(clock_text, sizeof clock_text, "%02d:%02d", (int)st.wHour, (int)st.wMinute);
 }
@@ -164,10 +167,8 @@ static void gps_tick(void)
 {
   if (gps_state < 0 || !g_vic_lib) return;
   if (gps_state == 0) {
-    /* Crash guard: if the previous run aborted during QVICIFLocation init, skip it */
     if (GetFileAttributesW(where_mark) != 0xFFFFFFFFu) {
       gps_state = -1;
-      ihu_log(L"[gps] skipped after previous incomplete try");
       return;
     }
     u8 mark = 1;
@@ -179,18 +180,15 @@ static void gps_tick(void)
     if (!loc_inst || !loc_reg) {
       DeleteFileW(where_mark);
       gps_state = -1;
-      ihu_log(L"[gps] QVICIFLocation symbols not present");
       return;
     }
     void *obj = loc_inst();
     if (!obj || !(loc_reg(obj, (void *)&gps_listener) & 0xFF)) {
       DeleteFileW(where_mark);
       gps_state = -1;
-      ihu_log(L"[gps] QVICIFLocation listener registration failed");
       return;
     }
     gps_state = 1;
-    ihu_log(L"[gps] QVICIFLocation listener active");
   }
   if (gps_state == 1 && gps_since && GetTickCount() - gps_since > 15000) {
     DeleteFileW(where_mark);
@@ -205,6 +203,7 @@ static void gps_tick(void)
 
 void car_beat(void)
 {
+  vic_ensure();
   update_clock();
   gps_tick();
 
@@ -212,7 +211,7 @@ void car_beat(void)
   car_more more;
   memset(&info, 0, sizeof info);
   memset(&more, 0, sizeof more);
-  info.unit[0] = 4; info.unit[1] = 2; info.unit[2] = 2; /* library default = unknown */
+  info.unit[0] = 4; info.unit[1] = 2; info.unit[2] = 2;
 
   int any = 0;
   if (car_sig_ok) {
@@ -224,11 +223,6 @@ void car_beat(void)
     for (int k = 0; k < PARTS; k++) any |= (now_parts[k] != 0);
   }
 
-  /* Format for QML Car.qml:
-   * [0]=any [1]=known [2..15]=now[14] [16..29]=normal[14]
-   * [30..32]=unit[3] [33..36]=value[4] [37]=night [38]=light
-   * [39..40]=climate[2] [41]=air [42]=dll_ok [43]=sig_ok
-   */
   int n = fmt(car_says, sizeof car_says, "%d %d", any, is_normal);
   for (int k = 0; k < PARTS; k++) n += fmt(car_says + n, (int)sizeof car_says - n, " %d", now_parts[k]);
   for (int k = 0; k < PARTS; k++) n += fmt(car_says + n, (int)sizeof car_says - n, " %d", normal_parts[k]);

@@ -1,7 +1,6 @@
 /* main.cpp - Sensus Telemetry view process (SensusTelemetry.exe).
  *
- * Loads qml\main.qml with the car's own Qt 5.1, attaches the HMI shell handshake
- * (shell.cpp), and polls read-only vehicle signals from QtVictoriaIF.dll (car.c).
+ * Startup sequence matches SPAppstore/view/main.cpp (proven on IHU 3.0, 3.1, 3.2).
  */
 #include "view.h"
 #include "args.h"
@@ -25,7 +24,7 @@ static void on_qt_message(QtMsgType type, const QMessageLogContext &, const QStr
 extern "C" int ihu_main(void)
 {
   static prog_args args;
-  wchar_t dir[260], path[320];
+  wchar_t dir[260], path[320], qdir[300];
   int n = (int)GetModuleFileNameW(0, dir, 260);
   while (n > 0 && dir[n - 1] != L'\\') n--;
   dir[n] = 0; /* "...\app\" */
@@ -43,36 +42,44 @@ extern "C" int ihu_main(void)
   ihu_log_also = applog_write;
 
   args_get(&args);
-  ihu_log(L"[tel] Sensus Telemetry v" APP_VERSION L" starting in %s", dir);
+  ihu_log(L"[tel] Sensus Telemetry v" APP_VERSION L" starting in %s (%d args)", dir, args.argc - 1);
 
-  car_init();
-
-  new (ihu_alloc(1024)) QGuiApplication(args.argc, args.argv, 0x050100);
-  qInstallMessageHandler(on_qt_message);
-
-  QQuickView *view = new (ihu_alloc(1024)) QQuickView(0);
-  QSurfaceFormat fmt = view->window()->requestedFormat();
-  fmt.setSamples(0); /* fast software/GLES2 rendering on both IHU 3.0 & 3.2 */
-  view->window()->setFormat(fmt);
-  reinterpret_cast<QQuickWindow *>(view)->setClearBeforeRendering(true);
-  reinterpret_cast<QQuickWindow *>(view)->setColor(QColor((Qt::GlobalColor)2));
-
-  wchar_t qdir[300];
   wsprintfW(qdir, L"%sqml", dir);
-  view->engine()->addImportPath(qs(qdir));
-  view->setResizeMode(QQuickView::SizeRootObjectToView);
-  view->window()->resize(768, 1024);
-
-  TelemetryShell *shell = shell_start(view);
-
-  wsprintfW(path, L"%sqml\\main.qml", dir);
+  wsprintfW(path, L"%s\\main.qml", qdir);
   if (!ihu_file_exists(path)) {
     ihu_log(L"[tel] missing %s", path);
     return 2;
   }
+
+  /* Match SPAppstore startup order exactly */
+  qInstallMessageHandler(on_qt_message);
+  new (ihu_alloc(1024)) QGuiApplication(args.argc, args.argv, 0x050100);
+  QQuickView *view = new (ihu_alloc(1024)) QQuickView(0);
+  ihu_log(L"[tel] Qt is up");
+
+  view->setResizeMode(QQuickView::SizeRootObjectToView);
+  {
+    QSurfaceFormat f = view->window()->requestedFormat();
+    f.setSamples(8);
+    view->window()->setFormat(f);
+    view->window()->resize(768, 1024);
+    view->quickWindow()->setColor(QColor(Qt::transparent));
+    view->quickWindow()->setClearBeforeRendering(true);
+  }
+  view->engine()->addImportPath(qs(qdir));
+
+  car_init();
+  TelemetryShell *shell = shell_start(view);
+
   view->setSource(QUrl::fromLocalFile(qs(path)));
+  if (!view->rootObject()) {
+    ihu_log(L"[tel] main.qml failed to load; falling back to Rescue.qml");
+    wsprintfW(path, L"%s\\Rescue.qml", qdir);
+    view->setSource(QUrl::fromLocalFile(qs(path)));
+  }
   shell_qml_loaded(shell);
 
+  ihu_log(L"[tel] entering event loop");
   int rc = QGuiApplication::exec();
   ihu_log(L"[tel] exit %d", rc);
   return rc;

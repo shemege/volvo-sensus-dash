@@ -14,8 +14,8 @@ Item {
         Gauge {
             id: speedGauge
             width: 266; height: 266
+            dialImage: "gauge_speed.png"
             maxValue: 260
-            stepMajor: 20
             hasValue: tab.state && tab.state.hasSpeed
             value: tab.state ? tab.state.speedVal : 0
             displayText: tab.state ? String(Math.round(tab.state.speedVal)) : "--"
@@ -54,9 +54,8 @@ Item {
         Gauge {
             id: rpmGauge
             width: 266; height: 266
+            dialImage: "gauge_rpm.png"
             maxValue: 6
-            stepMajor: 1
-            redlineStart: 5
             hasValue: tab.state && tab.state.hasRpm
             value: tab.state ? tab.state.rpmVal : 0
             displayText: tab.state ? tab.state.rpmVal.toFixed(1) : "--"
@@ -91,24 +90,11 @@ Item {
             fillMode: Image.PreserveAspectFit
         }
 
-        // Leader lines (Canvas)
-        Canvas {
+        // Pre-rendered leader lines (no Canvas)
+        Image {
             anchors.fill: parent
-            onPaint: {
-                var ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                ctx.strokeStyle = "#6c7f92"
-                ctx.lineWidth = 1.6
-
-                // FL
-                ctx.beginPath(); ctx.moveTo(92, 96); ctx.lineTo(205, 96); ctx.lineTo(234, 118); ctx.stroke()
-                // FR
-                ctx.beginPath(); ctx.moveTo(628, 96); ctx.lineTo(515, 96); ctx.lineTo(486, 118); ctx.stroke()
-                // RL
-                ctx.beginPath(); ctx.moveTo(82, 224); ctx.lineTo(185, 224); ctx.lineTo(222, 198); ctx.stroke()
-                // RR
-                ctx.beginPath(); ctx.moveTo(638, 224); ctx.lineTo(535, 224); ctx.lineTo(498, 198); ctx.stroke()
-            }
+            source: "car_lines.png"
+            smooth: true
         }
 
         // Tire callouts
